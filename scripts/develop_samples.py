@@ -25,6 +25,10 @@ def expand_lattice(sample):
     lat = [float(i.strip(" ").strip("()")) for i in sample["lattice"].split(",")]
     return lat
 
+def expand_readable(sample):
+    parts = sample.split(";")
+    return parts[0], parts[1], parts[2], parts[-1]
+
 
 if __name__ == "__main__":
     parser = ArgumentParser()
@@ -37,12 +41,17 @@ if __name__ == "__main__":
     args = parser.parse_args()
     csv_path = DATA_PATH / args.csv_file
     smact_flag = args.smact_filter
-    data = pd.read_csv(csv_path, usecols=["readable", "energies"])
+    try:
+        data = pd.read_csv(csv_path, usecols=["readable", "energies"])
+    except ValueError:
+        data = pd.read_csv(csv_path, usecols=["samples_readable", "scores"])
+        data["readable"] = data["samples_readable"]
+        data["energies"] = data["scores"]
+        data = data.drop(columns=["samples_readable", "scores"])
     data = data.sort_values(by="energies")
     data[args.target] = data["energies"]
-    data[["Stage", "SG", "Composition", "lattice"]] = data["readable"].str.split(
-        ";", expand=True
-    )
+    # print(data.head())
+    data[["Stage", "SG", "Composition", "lattice"]] = data.apply(lambda x: expand_readable(x["readable"]), axis=1, result_type="expand")
     data["SG"] = data.apply(lambda x: int(x["SG"].split("|")[0]), axis=1)
 
     data[["a", "b", "c", "alpha", "beta", "gamma"]] = data.apply(
