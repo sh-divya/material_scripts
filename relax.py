@@ -14,13 +14,12 @@ from src.oracles.mlff import MLOracle
 from src.oracles.common import get_delta_target, get_relaxed_structures
 
 # from pymatgen.core import Structure
+import pyxtal
 import hydra
 from omegaconf import DictConfig, OmegaConf
 from pathlib import Path
 from tqdm import tqdm
-import pandas as pd
 from yaml import safe_load
-import numpy as np
 
 BASE_PATH = Path(__file__).parent
 CONFIG_PATH = BASE_PATH / "config" / "relax"
@@ -36,13 +35,14 @@ def relax(cfg: DictConfig):
     print("-----------")
 
     data, relcfg, gen = cfg["data"], cfg["relax"], cfg.get("pyxtal", None)
+    do_relax = relcfg.get("enabled", True)
     try:
         ngen = gen.get("ngen", 1)
     except AttributeError:
         ngen = 1
 
     # Initialize configuration variables
-    wyckoff = False
+    wyckoff = bool(gen and gen.get("wyckoff", False))
     verbose = relcfg.get("verbose", False)
     target = data["target"]
     start_idx = int(data.get("start", 0))
@@ -55,53 +55,68 @@ def relax(cfg: DictConfig):
     w = "_wyck" if wyckoff else ""
 
     # Sample and oracle initialization
-    samples = sample_candidates(
-        BASE_PATH / "data" / data["src"], data.get("nsamples", None), start_idx, gen
+    samples, has_true_val = sample_candidates(
+        BASE_PATH / "data" / data["src"],
+        num=data.get("nsamples"),
+        start=start_idx,
+        random=data.get("random", False),
+        gen=bool(gen),
+        target=target,
     )
 
     num = len(samples)
+    # print(num)
+    # raise Exception
     start_str = f"start{start_idx}-" if start_idx else ""
     fptr = (
         f"{fptr}_{start_str}{num}_ngen{ngen}_steps{relcfg['rel_iter']}_{relcfg['mlff']}{w}{v}.csv"
-    )
+    ) if do_relax else f"{fptr}_{start_str}{num}_ngen{ngen}_init{w}.csv"
     # print(fptr, 2)
-    oracle = MLOracle(relcfg["mlff"], target, relcfg["rel_iter"])
+    oracle = MLOracle(relcfg["mlff"], target, relcfg["rel_iter"]) if do_relax else None
 
-    # Initialize arrays for results
-    # rel_structs = np.empty((num, ngen), dtype=object)
-    # rel_targets = np.empty((num, ngen) if verbose else (num,), dtype=float)
-    # pyx_times = np.zeros((num, ngen))
-    # times = np.zeros(ngen)
+    wyck_dic = None
+    if wyckoff:
+        with (CONFIG_PATH / "wyckoff.yaml").open() as stream:
+            wyck_dic = safe_load(stream)
 
-    # Set up Wyckoff configuration if needed
-    if gen:
-        wyckoff = gen.get("wyckoff", False)
-        timer = gen.get("timer", False)
-        if wyckoff:
-            wyck_dic = safe_load(open(str(CONFIG_PATH / "wyckoff.yaml")))
-
-    rel_structs, rel_targets, pyx_times = get_saved_results(fptr, target, ngen, num)
-    # Get saved results and generate structures if needed
-    if gen:
-        samples, times = struct_generator(samples, ngen, wyck_dic)
-    else:
-        times = [None for _ in range(ngen)]
+    nresults = ngen if verbose or not do_relax else 1
+    rel_structs, rel_targets, pyx_times = get_saved_results(fptr, target, nresults, num)
 
     # Process each sample
-    for i, sample in tqdm(enumerate(samples)):
+    for i, sample in tqdm(enumerate(samples), total=num):
+        if gen:
+            sample["structs"], times = struct_generator(sample["state"], ngen, wyck_dic)
+        else:
+            times = [None] * len(sample["structs"])
+
+        if not do_relax:
+            rel_structs[i, :] = [
+                s.to(fmt="cif") if s is not None else ""
+                for s in sample["structs"]
+            ]
+            pyx_times[i, :] = times
+            save_results(cfg, rel_structs, rel_targets, pyx_times, fptr)
+            print(f"Saved sample #{start_idx + i}")
+            continue
+
         relstr = get_relaxed_structures(oracle, sample['structs'], verbosity=verbose)
-        delta_target, pred_target = get_delta_target(oracle, relstr, sample["target"])
         pyx_str = [s.to(fmt="cif") if s is not None else "" for s in relstr]
-        
+
+        true_val = sample["target"] if has_true_val else None
+        delta_target, pred_target = get_delta_target(oracle, relstr, true_val)
         if not verbose:
-            d, delta_target = min(delta_target, key=lambda x: x[1])
-            pyx_str = [pyx_str[d]]
-            pred_target = [pred_target[d]]
-        
+            if delta_target:
+                d, _ = min(delta_target, key=lambda x: x[1])
+                pyx_str = [pyx_str[d]]
+                pred_target = [pred_target[d]]
+                times = [times[d]]
+            else:
+                pyx_str, pred_target, times = [""], [None], [None]
         rel_structs[i, :] = pyx_str[:]
         rel_targets[i] = pred_target
         pyx_times[i, :] = times[:]
         save_results(cfg, rel_structs, rel_targets, pyx_times, fptr)
+
         print(f"Saved sample #{start_idx + i}")
     samples = save_results(cfg, rel_structs, rel_targets, pyx_times, fptr)
 

@@ -1,16 +1,16 @@
+name: train data mace
+
 data:
-  src: "train_data.csv"
+  #  src: "train_data.csv"
+  src: /network/projects/crystalgfn/data/materials_dataset_v4/data/matbench_mp_e_form/train_data.csv
   nsamples: 1000
   random: True
   target: "Eform"
   start: 0
 
 relax:
-  mlff: "m3gnet"
-  verbose: True
-  rel_iter: 500
+  enabled: True
+  mlff: "mace"
+  verbose: False
+  rel_iter: 100
 
-pyxtal:
-  ngen: 5
-  wyckoff: False
-  timer: True

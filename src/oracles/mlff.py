@@ -6,18 +6,17 @@ from importlib.metadata import PackageNotFoundError, version
 from typing import Optional, Union
 
 import torch
-import matgl
+
 from ase.filters import ExpCellFilter, FrechetCellFilter
 from ase.optimize import FIRE
 from mace.calculators import mace_mp
-from matgl.ext.ase import Relaxer
 from pymatgen.core import Structure
 from pymatgen.io.ase import AseAtomsAdaptor
 
 from src.utils.io import optional_redirect
 
 MATGL_VERSION = "1.3.0"
-MACE_VERSION = "0.3.14"
+MACE_VERSION = "0.3.17"
 
 MP_REFERENCES = safe_load(open(str(Path(__file__).parent.parent.parent / "config" / "elements.yaml")))
 
@@ -28,6 +27,8 @@ class MLOracle(object):
 
         opt_args = {"max_steps": iters, "cell_only": "Frechet"}
         if self.model_name == "m3gnet":
+            import matgl
+            from matgl.ext.ase import Relaxer
             matgl.clear_cache(confirm=False)
             if self.target == "Eform":
                 # self.model = matgl.load_model("M3GNet-MP-2018.6.1-Eform")
@@ -154,8 +155,8 @@ class AtomicGraph(object):
         Whether to apply structure relaxation. If str, specifies a relaxation model checkpoint.
     target : str, optional
         Property to predict, e.g., 'eform' (formation energy).
-    **kwargs :
-        Additional arguments for the Proxy base class.
+    parallelize: bool, optional
+        whether to parallelize a batch of structures using torch-sim
     """
 
     def __init__(

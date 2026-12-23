@@ -23,21 +23,47 @@ def optional_redirect(verbose: bool=False):
         yield
 
 
-def sample_candidates(data, num=None, start=0, random=False, gen=False):
-    if gen:
-        samples = pd.read_csv(DATA_PATH / data, index_col=0)
+def sample_candidates(data, num=None, start=0, random=False, gen=False, target=None):
+    """Return samples and whether the input contains the reference column.
+
+    Missing reference cells are treated as unavailable for that sample.
+    """
+    path = Path(data)
+    if not path.exists():
+        path = DATA_PATH / path
+    if gen or path.suffix.lower() == ".csv":
+        frame = pd.read_csv(path)
+        if not gen and "cif" not in frame.columns:
+            raise ValueError("CSV must have a 'cif' column")
+        has_true_val = target is not None and target in frame.columns
         if random:
-            # data = data.iloc[: num * 10]
-            samples = samples.sample(n=num, axis=0)
+            frame = frame.sample(n=num) if num is not None else frame.sample(frac=1)
         else:
-            samples = samples.iloc[start:start + num]
-        samples = [(start + i, row[1]) for i, row in enumerate(samples.iterrows())]
-    else:
-        structures = read_structures(data, num, start)
-        num = len(structures)
-        idx = [start + i for i in range(num)]
-        samples = [{"idx": i, "structs": [s], "target": None} for i, s in zip(idx, structures)]
-    return samples
+            frame = frame.iloc[start:None if num is None else start + num]
+        samples = []
+        for idx, row in frame.iterrows():
+            sample = {"idx": idx}
+            if gen:
+                sample["state"] = row
+            else:
+                try:
+                    struct = Structure.from_str(str(row["cif"]), fmt="cif")
+                    sample["structs"] = [struct.to_conventional()]
+                except Exception as exc:
+                    print(f"Error reading structure at row {idx}: {exc}")
+                    continue
+            if has_true_val:
+                value = row[target]
+                sample["target"] = None if pd.isna(value) else float(value)
+            samples.append(sample)
+        return samples, has_true_val
+
+    structures = read_structures(path, num, start)
+    samples = [
+        {"idx": start + i, "structs": [struct]}
+        for i, struct in enumerate(structures)
+    ]
+    return samples, False
 
 
 def save_results(config, pred_str, pred_targ, times, fptr):
@@ -51,12 +77,14 @@ def save_results(config, pred_str, pred_targ, times, fptr):
     pred_str = pred_str.T
     pred_targ = pred_targ.T
     times = times.T
+    do_relax = config["relax"].get("enabled", True)
     for i, (s, t, delta) in enumerate(zip(pred_str, pred_targ, times)):
         targ_col = f"{config['data']['target']}_rel{i}"
-        str_col = f"Struct_rel{i}"
+        str_col = f"Struct_rel{i}" if do_relax else f"Struct_init{i}"
         data[str_col] = s
-        data[targ_col] = t
-        if config["pyxtal"]:
+        if do_relax:
+            data[targ_col] = t
+        if config.get("pyxtal"):
             if config["pyxtal"].get("timer", None):
                 time_col = f"time_gen{i}"
                 data[time_col] = delta
@@ -86,18 +114,14 @@ def get_saved_results(fptr, target, ngen, num):
             except ValueError:
                 continue
         rel_structs = samples[struct_cols].values.astype("object")
-        rel_targets = samples[targ_cols].values
-        gen_times = samples[time_cols].values
+        rel_targets = (samples[targ_cols].values if targ_cols
+                       else np.full(rel_structs.shape, np.nan, dtype=float))
+        gen_times = (samples[time_cols].values if time_cols
+                     else np.full(rel_targets.shape, None, dtype=object))
     else:
-        rel_structs = np.array(
-            [[f"{i}{j}_str" for j in range(ngen)] for i in range(num)], dtype="object"
-        )
-        rel_targets = np.array(
-            [[f"{j}{i}_targ" for j in range(ngen)] for i in range(num)]
-        )
-        gen_times = np.array(
-            [[0 for j in range(ngen)] for i in range(num)], dtype="object"
-        )
+        rel_structs = np.full((num, ngen), "", dtype=object)
+        rel_targets = np.full((num, ngen), np.nan, dtype=float)
+        gen_times = np.full((num, ngen), None, dtype=object)
     return rel_structs, rel_targets, gen_times
 
 def read_structures(path, num=None, start=0):
@@ -128,9 +152,11 @@ def read_structures(path, num=None, start=0):
 
     else:
         raise ValueError(f"Path does not exist: {path}")
-    if num is not None:
-        cif_sources.sort(key=lambda x: int(x.stem))
-        cif_sources = cif_sources[start:start + num]
+    if all(isinstance(source, Path) for source in cif_sources):
+        cif_sources.sort(key=lambda source: (
+            0, int(source.stem)
+        ) if source.stem.isdigit() else (1, source.name))
+    cif_sources = cif_sources[start:None if num is None else start + num]
 
     structures = []
     for cif in cif_sources:

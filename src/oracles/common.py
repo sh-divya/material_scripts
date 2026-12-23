@@ -1,3 +1,6 @@
+import math
+
+
 def get_relaxed_structures(oracle, structs, verbosity):
     rel_str = []
     for s in structs:
@@ -12,18 +15,17 @@ def get_relaxed_structures(oracle, structs, verbosity):
     return rel_str
 
 
-def get_delta_target(oracle, structs, true_val):
-    pred_vals = []
-    tmp_idx = []
-    for i, s in enumerate(structs):
-        if s is not None:
-            pred_vals.append(oracle.predict(s))
-        else:
-            pred_vals.append(10000)
-            tmp_idx.append(i)
-    if not true_val:
-        true_val = min(pred_vals)
-    delta = [(i, abs(val - true_val)) for i, val in enumerate(pred_vals)]
-    for i in tmp_idx:
-        pred_vals[i] = None
+def get_delta_target(oracle, structs, true_val=None):
+    """Rank valid predictions by reference error, or by their minimum."""
+    pred_vals = [oracle.predict(s) if s is not None else None for s in structs]
+    valid = [(i, value) for i, value in enumerate(pred_vals)
+             if value is not None and math.isfinite(value)]
+    valid_indices = {i for i, _ in valid}
+    pred_vals = [value if i in valid_indices else None
+                 for i, value in enumerate(pred_vals)]
+    if not valid:
+        return [], pred_vals
+    if true_val is None or not math.isfinite(true_val):
+        true_val = min(value for _, value in valid)
+    delta = [(i, abs(value - true_val)) for i, value in valid]
     return delta, pred_vals

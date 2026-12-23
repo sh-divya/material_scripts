@@ -41,15 +41,18 @@ if __name__ == "__main__":
     args = parser.parse_args()
     csv_path = DATA_PATH / args.csv_file
     smact_flag = args.smact_filter
-    try:
-        data = pd.read_csv(csv_path, usecols=["readable", "energies"])
-    except ValueError:
-        data = pd.read_csv(csv_path, usecols=["samples_readable", "scores"])
-        data["readable"] = data["samples_readable"]
-        data["energies"] = data["scores"]
-        data = data.drop(columns=["samples_readable", "scores"])
-    data = data.sort_values(by="energies")
-    data[args.target] = data["energies"]
+    data = pd.read_csv(csv_path)
+    readable_col = "readable" if "readable" in data.columns else "samples_readable"
+    if readable_col not in data.columns:
+        raise ValueError("CSV must have a 'readable' or 'samples_readable' column")
+    energy_col = next((col for col in ("energies", "scores") if col in data.columns), None)
+    has_true_val = energy_col is not None
+    columns = [readable_col] + ([energy_col] if has_true_val else [])
+    data = data[columns].rename(columns={readable_col: "readable"})
+    if has_true_val:
+        data = data.sort_values(by=energy_col)
+        energies = data.pop(energy_col)
+        data[args.target] = energies
     # print(data.head())
     data[["Stage", "SG", "Composition", "lattice"]] = data.apply(lambda x: expand_readable(x["readable"]), axis=1, result_type="expand")
     data["SG"] = data.apply(lambda x: int(x["SG"].split("|")[0]), axis=1)
@@ -58,7 +61,7 @@ if __name__ == "__main__":
         expand_lattice, axis=1, result_type="expand"
     )
     # print(data[["a", "b", "c", "alpha", "beta", "gamma"]].iloc[: args.num])
-    data = data.drop(columns=["readable", "Stage", "lattice", "energies"])
+    data = data.drop(columns=["readable", "Stage", "lattice"])
     if args.num is not None:
         if args.random:
             # out = data.iloc[: args.num * 10]

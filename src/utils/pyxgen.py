@@ -6,7 +6,7 @@ import time
 
 import pyxtal as pyx
 from pyxtal import pyxtal
-from pyxtal.lattice import Lattice
+from pyxtal.lattice import Lattice, para2matrix
 from pymatgen.core import Composition
 
 
@@ -57,8 +57,10 @@ def parse_state(state):
             wyck.append((z, w))
     except KeyError:
         wyck = None
-    lattice = [state[l] for l in ["a", "b", "c", "alpha", "beta", "gamma"]]
-    lattice = Lattice.from_para(*lattice[:3], *lattice[3:])
+    lattice = [float(state[l]) for l in ["a", "b", "c", "alpha", "beta", "gamma"]]
+    matrix = para2matrix(lattice, radians=False)
+    # lattice = Lattice.from_para(*lattice[:3], *lattice[3:])
+    lattice = Lattice.from_matrix(matrix, ltype='triclinic', reset=False)
     return comp, sg, lattice, wyck
 
 def parse_wykoff(wyck, wyck_map):
@@ -70,7 +72,7 @@ def parse_wykoff(wyck, wyck_map):
         sites = None
     return sites
 
-@timeout(180)
+@timeout(5)
 def sample_pyx(sg, elems, stoich, lattice, sites=None):
     gen = pyxtal()
     gen.from_random(3, sg, elems, stoich, lattice=lattice, sites=None)
@@ -79,9 +81,15 @@ def sample_pyx(sg, elems, stoich, lattice, sites=None):
 
 
 def struct_generator(state, ng, wyckoff_map):
-    comp, sg, lattice, wyck = parse_state(state)
+    try:
+        comp, sg, lattice, wyck = parse_state(state)
+    except pyx.msg.VolumeError as e:
+        print(e)
+        structs = [None] * ng
+        times = [None] * ng
+        return structs, times
     wyck = parse_wykoff(wyck, wyckoff_map)
-    elems, stoich = zip(*[(k, v) for k, v in comp.items()])
+    elems, stoich = zip(*[(k, int(v)) for k, v in comp.items()])
     if wyck:
         wyck = [wyck[e] for e in elems]
     count = 0
@@ -112,6 +120,7 @@ def struct_generator(state, ng, wyckoff_map):
         except Exception as e:
             print(e)
             print("Unknown Error")
+            # raise Exception
             pass
         count += 1
         structs.append(sample)

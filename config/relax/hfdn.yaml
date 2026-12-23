@@ -1,0 +1,19 @@
+name: hfdn ehull
+
+data:
+  # src: /network/scratch/d/divya.sharma/crystals/ehull/external/ehull/crystalgfn/10437025/2026-08-21_10-57-57_241611/eval/samples/2026-08-21_10-57-57_241611_neutral.csv
+  src: /network/scratch/d/divya.sharma/crystals/ehull/external/ehull/crystalgfn/10484639/2026-08-24_21-26-49_877546/eval/samples/2026-08-24_21-26-49_877546_neutral.csv
+  target: None
+  start: 0
+  nsamples: 1000
+
+relax:
+  enabled: True
+  rel_iter: 100
+  mlff: "mace"
+  verbose: False
+
+# pyxtal:
+#   ngen: 1
+#   wyckoff: False
+#   timer: False
